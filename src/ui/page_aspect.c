@@ -23,11 +23,18 @@ typedef struct zvp_aspect_wb_ctx {
     void (*on_exit)(zvp_ui_t *ui);
 } zvp_aspect_wb_ctx_t;
 
+#define ZVP_ASPECT_MAX_RECT_LINES 8
+#define ZVP_ASPECT_MAX_VEC_LINES  3
+#define ZVP_ASPECT_MAX_VEC_PTS    40
+
 typedef struct zvp_aspect_ov_ctx {
     lv_obj_t *aspect_layer;
     lv_obj_t *aspect_bars[4];
     lv_obj_t *aspect_frame_box;
-    lv_obj_t *aspect_thirds[4];
+    lv_obj_t *aspect_safe_box;
+    lv_obj_t *aspect_lines[ZVP_ASPECT_MAX_RECT_LINES];
+    lv_obj_t *aspect_vec[ZVP_ASPECT_MAX_VEC_LINES];
+    lv_point_precise_t vec_pts[ZVP_ASPECT_MAX_VEC_LINES][ZVP_ASPECT_MAX_VEC_PTS];
 } zvp_aspect_ov_ctx_t;
 
 static zvp_aspect_wb_ctx_t s_asp;
@@ -132,6 +139,113 @@ static void apply_overlay_line(lv_obj_t *line, int16_t x, int16_t y, int16_t w, 
     lv_obj_clear_flag(line, LV_OBJ_FLAG_HIDDEN);
 }
 
+static lv_obj_t *make_aspect_overlay_vec(lv_obj_t *parent, lv_color_t color, uint8_t opa)
+{
+    lv_obj_t *ln = lv_line_create(parent);
+    lv_obj_remove_style_all(ln);
+    lv_obj_set_pos(ln, 0, 0);
+    lv_obj_set_size(ln, ZVP_SCREEN_WIDTH, ZVP_SCREEN_HEIGHT);
+    lv_obj_set_style_line_color(ln, color, 0);
+    lv_obj_set_style_line_width(ln, 1, 0);
+    lv_obj_set_style_line_opa(ln, opa, 0);
+    lv_obj_set_style_line_rounded(ln, true, 0);
+    lv_obj_clear_flag(ln, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(ln, LV_OBJ_FLAG_HIDDEN);
+    return ln;
+}
+
+static void apply_overlay_vec(int slot, uint32_t pt_count, bool show)
+{
+    if (slot < 0 || slot >= ZVP_ASPECT_MAX_VEC_LINES || !s_asp_ov.aspect_vec[slot]) return;
+    if (!show || pt_count < 2u || pt_count > ZVP_ASPECT_MAX_VEC_PTS) {
+        lv_obj_add_flag(s_asp_ov.aspect_vec[slot], LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
+    lv_line_set_points(s_asp_ov.aspect_vec[slot], s_asp_ov.vec_pts[slot], pt_count);
+    lv_obj_clear_flag(s_asp_ov.aspect_vec[slot], LV_OBJ_FLAG_HIDDEN);
+}
+
+/* 纯整数 6 段四分之一椭圆逼近斐波那契黄金螺旋（零浮点、零 libm 依赖） */
+static uint32_t build_golden_spiral_pts(lv_point_precise_t *out, uint32_t cap,
+                                        int16_t fx, int16_t fy, int16_t fw, int16_t fh,
+                                        bool mirror_180)
+{
+    /* 0°, 15°, 30°, 45°, 60°, 75°, 90° 的 cos*1000 与 sin*1000 */
+    static const int32_t k_cos[7] = { 1000, 966, 866, 707, 500, 259, 0 };
+    static const int32_t k_sin[7] = { 0, 259, 500, 707, 866, 966, 1000 };
+
+    int32_t rx = fx, ry = fy, rw = fw, rh = fh;
+    uint32_t cnt = 0u;
+
+    for (int step = 0; step < 6; ++step) {
+        if (rw < 4 || rh < 4) break;
+        int32_t dir = step & 3;
+        int32_t cx = 0, cy = 0, a = 0, b = 0;
+
+        if (dir == 0) {
+            /* 左切大块 (61.8% 宽)，弧从左下 -> 右上，圆心在右下 */
+            a = (rw * 618) / 1000;
+            if (a < 2) a = 2;
+            b = rh;
+            cx = rx + a;
+            cy = ry + rh;
+            rx += a;
+            rw -= a;
+        } else if (dir == 1) {
+            /* 上切大块 (61.8% 高)，弧从左上 -> 右下，圆心在左下 */
+            a = rw;
+            b = (rh * 618) / 1000;
+            if (b < 2) b = 2;
+            cx = rx;
+            cy = ry + b;
+            ry += b;
+            rh -= b;
+        } else if (dir == 2) {
+            /* 右切大块 (61.8% 宽)，弧从右上 -> 左下，圆心在左上 */
+            a = (rw * 618) / 1000;
+            if (a < 2) a = 2;
+            b = rh;
+            cx = rx + rw - a;
+            cy = ry;
+            rw -= a;
+        } else {
+            /* 下切大块 (61.8% 高)，弧从右下 -> 左上，圆心在右上 */
+            a = rw;
+            b = (rh * 618) / 1000;
+            if (b < 2) b = 2;
+            cx = rx + rw;
+            cy = ry + rh - b;
+            rh -= b;
+        }
+
+        int k_start = (step == 0) ? 0 : 1;
+        for (int k = k_start; k < 7 && cnt < cap; ++k) {
+            int32_t px = cx, py = cy;
+            if (dir == 0) {
+                px = cx - (a * k_cos[k]) / 1000;
+                py = cy - (b * k_sin[k]) / 1000;
+            } else if (dir == 1) {
+                px = cx + (a * k_sin[k]) / 1000;
+                py = cy - (b * k_cos[k]) / 1000;
+            } else if (dir == 2) {
+                px = cx + (a * k_cos[k]) / 1000;
+                py = cy + (b * k_sin[k]) / 1000;
+            } else {
+                px = cx - (a * k_sin[k]) / 1000;
+                py = cy + (b * k_cos[k]) / 1000;
+            }
+            if (mirror_180) {
+                px = (int32_t)fx + (int32_t)fw - (px - (int32_t)fx);
+                py = (int32_t)fy + (int32_t)fh - (py - (int32_t)fy);
+            }
+            out[cnt].x = (lv_value_precise_t)px;
+            out[cnt].y = (lv_value_precise_t)py;
+            cnt++;
+        }
+    }
+    return cnt;
+}
+
 static void aspect_overlay_build_internal(lv_obj_t *scr)
 {
     memset(&s_asp_ov, 0, sizeof(s_asp_ov));
@@ -157,8 +271,21 @@ static void aspect_overlay_build_internal(lv_obj_t *scr)
     lv_obj_clear_flag(s_asp_ov.aspect_frame_box, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(s_asp_ov.aspect_frame_box, LV_OBJ_FLAG_HIDDEN);
 
-    for (int i = 0; i < 4; ++i) {
-        s_asp_ov.aspect_thirds[i] = make_aspect_overlay_rect(s_asp_ov.aspect_layer, ZVP_COLOR_WHITE, 119);
+    s_asp_ov.aspect_safe_box = lv_obj_create(s_asp_ov.aspect_layer);
+    lv_obj_remove_style_all(s_asp_ov.aspect_safe_box);
+    lv_obj_set_style_bg_opa(s_asp_ov.aspect_safe_box, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_color(s_asp_ov.aspect_safe_box, ZVP_COLOR_WHITE, 0);
+    lv_obj_set_style_border_width(s_asp_ov.aspect_safe_box, 1, 0);
+    lv_obj_set_style_border_opa(s_asp_ov.aspect_safe_box, 136, 0);
+    lv_obj_set_style_radius(s_asp_ov.aspect_safe_box, 0, 0);
+    lv_obj_clear_flag(s_asp_ov.aspect_safe_box, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(s_asp_ov.aspect_safe_box, LV_OBJ_FLAG_HIDDEN);
+
+    for (int i = 0; i < ZVP_ASPECT_MAX_RECT_LINES; ++i) {
+        s_asp_ov.aspect_lines[i] = make_aspect_overlay_rect(s_asp_ov.aspect_layer, ZVP_COLOR_WHITE, 119);
+    }
+    for (int i = 0; i < ZVP_ASPECT_MAX_VEC_LINES; ++i) {
+        s_asp_ov.aspect_vec[i] = make_aspect_overlay_vec(s_asp_ov.aspect_layer, ZVP_COLOR_WHITE, 136);
     }
 
     lv_obj_add_flag(s_asp_ov.aspect_layer, LV_OBJ_FLAG_HIDDEN);
@@ -224,16 +351,151 @@ void zvp_ui_aspect_sync_overlay(zvp_ui_t *ui, const zvp_runtime_t *rt)
         lv_obj_add_flag(s_asp_ov.aspect_frame_box, LV_OBJ_FLAG_HIDDEN);
     }
 
-    bool show_thirds = (rt->aspect.guide == ZVP_ASPECT_GUIDE_THIRDS) &&
-                       (ly->frame_rect.w >= 30) && (ly->frame_rect.h >= 30);
+    /* 先隐藏全部辅助构图线，再按当前模式精确绘制 */
+    for (int i = 0; i < ZVP_ASPECT_MAX_RECT_LINES; ++i) {
+        apply_overlay_line(s_asp_ov.aspect_lines[i], 0, 0, 0, 0, false);
+    }
+    for (int i = 0; i < ZVP_ASPECT_MAX_VEC_LINES; ++i) {
+        apply_overlay_vec(i, 0u, false);
+    }
+    if (s_asp_ov.aspect_safe_box) {
+        lv_obj_add_flag(s_asp_ov.aspect_safe_box, LV_OBJ_FLAG_HIDDEN);
+    }
+
     int16_t fx = ly->frame_rect.x;
     int16_t fy = ly->frame_rect.y;
     int16_t fw = ly->frame_rect.w;
     int16_t fh = ly->frame_rect.h;
-    apply_overlay_line(s_asp_ov.aspect_thirds[0], (int16_t)(fx + fw / 3), fy, 1, fh, show_thirds);
-    apply_overlay_line(s_asp_ov.aspect_thirds[1], (int16_t)(fx + (fw * 2) / 3), fy, 1, fh, show_thirds);
-    apply_overlay_line(s_asp_ov.aspect_thirds[2], fx, (int16_t)(fy + fh / 3), fw, 1, show_thirds);
-    apply_overlay_line(s_asp_ov.aspect_thirds[3], fx, (int16_t)(fy + (fh * 2) / 3), fw, 1, show_thirds);
+    bool valid_box = (fw >= 30) && (fh >= 30);
+
+    if (valid_box) {
+        switch (rt->aspect.guide) {
+        case ZVP_ASPECT_GUIDE_THIRDS:
+            apply_overlay_line(s_asp_ov.aspect_lines[0], (int16_t)(fx + fw / 3), fy, 1, fh, true);
+            apply_overlay_line(s_asp_ov.aspect_lines[1], (int16_t)(fx + (fw * 2) / 3), fy, 1, fh, true);
+            apply_overlay_line(s_asp_ov.aspect_lines[2], fx, (int16_t)(fy + fh / 3), fw, 1, true);
+            apply_overlay_line(s_asp_ov.aspect_lines[3], fx, (int16_t)(fy + (fh * 2) / 3), fw, 1, true);
+            break;
+
+        case ZVP_ASPECT_GUIDE_PHI:
+            apply_overlay_line(s_asp_ov.aspect_lines[0], (int16_t)(fx + (fw * 382) / 1000), fy, 1, fh, true);
+            apply_overlay_line(s_asp_ov.aspect_lines[1], (int16_t)(fx + (fw * 618) / 1000), fy, 1, fh, true);
+            apply_overlay_line(s_asp_ov.aspect_lines[2], fx, (int16_t)(fy + (fh * 382) / 1000), fw, 1, true);
+            apply_overlay_line(s_asp_ov.aspect_lines[3], fx, (int16_t)(fy + (fh * 618) / 1000), fw, 1, true);
+            break;
+
+        case ZVP_ASPECT_GUIDE_GRID_4X4:
+            for (int k = 1; k <= 3; ++k) {
+                apply_overlay_line(s_asp_ov.aspect_lines[k - 1], (int16_t)(fx + (fw * k) / 4), fy, 1, fh, true);
+                apply_overlay_line(s_asp_ov.aspect_lines[3 + k - 1], fx, (int16_t)(fy + (fh * k) / 4), fw, 1, true);
+            }
+            break;
+
+        case ZVP_ASPECT_GUIDE_GRID_6X4:
+            for (int k = 1; k <= 5; ++k) {
+                apply_overlay_line(s_asp_ov.aspect_lines[k - 1], (int16_t)(fx + (fw * k) / 6), fy, 1, fh, true);
+            }
+            for (int k = 1; k <= 3; ++k) {
+                apply_overlay_line(s_asp_ov.aspect_lines[5 + k - 1], fx, (int16_t)(fy + (fh * k) / 4), fw, 1, true);
+            }
+            break;
+
+        case ZVP_ASPECT_GUIDE_CENTER: {
+            int16_t cx = (int16_t)(fx + fw / 2);
+            int16_t cy = (int16_t)(fy + fh / 2);
+            apply_overlay_line(s_asp_ov.aspect_lines[0], cx, fy, 1, fh, true);
+            apply_overlay_line(s_asp_ov.aspect_lines[1], fx, cy, fw, 1, true);
+            /* 中心加粗十字准星 */
+            apply_overlay_line(s_asp_ov.aspect_lines[2], (int16_t)(cx - 12), (int16_t)(cy - 1), 25, 3, true);
+            apply_overlay_line(s_asp_ov.aspect_lines[3], (int16_t)(cx - 1), (int16_t)(cy - 12), 3, 25, true);
+            break;
+        }
+
+        case ZVP_ASPECT_GUIDE_DIAGONAL:
+            s_asp_ov.vec_pts[0][0].x = fx;      s_asp_ov.vec_pts[0][0].y = fy;
+            s_asp_ov.vec_pts[0][1].x = fx + fw; s_asp_ov.vec_pts[0][1].y = fy + fh;
+            apply_overlay_vec(0, 2u, true);
+            s_asp_ov.vec_pts[1][0].x = fx + fw; s_asp_ov.vec_pts[1][0].y = fy;
+            s_asp_ov.vec_pts[1][1].x = fx;      s_asp_ov.vec_pts[1][1].y = fy + fh;
+            apply_overlay_vec(1, 2u, true);
+            break;
+
+        case ZVP_ASPECT_GUIDE_TRIANGLES_L:
+        case ZVP_ASPECT_GUIDE_TRIANGLES_R: {
+            int64_t w2 = (int64_t)fw * (int64_t)fw;
+            int64_t h2 = (int64_t)fh * (int64_t)fh;
+            int64_t denom = w2 + h2;
+            if (denom > 0) {
+                int16_t px1 = (int16_t)((w2 * fw) / denom);
+                int16_t py1 = (int16_t)((w2 * fh) / denom);
+                int16_t px2 = (int16_t)((h2 * fw) / denom);
+                int16_t py2 = (int16_t)((h2 * fh) / denom);
+                if (rt->aspect.guide == ZVP_ASPECT_GUIDE_TRIANGLES_L) {
+                    s_asp_ov.vec_pts[0][0].x = fx;           s_asp_ov.vec_pts[0][0].y = fy;
+                    s_asp_ov.vec_pts[0][1].x = fx + fw;      s_asp_ov.vec_pts[0][1].y = fy + fh;
+                    s_asp_ov.vec_pts[1][0].x = fx + fw;      s_asp_ov.vec_pts[1][0].y = fy;
+                    s_asp_ov.vec_pts[1][1].x = fx + px1;     s_asp_ov.vec_pts[1][1].y = fy + py1;
+                    s_asp_ov.vec_pts[2][0].x = fx;           s_asp_ov.vec_pts[2][0].y = fy + fh;
+                    s_asp_ov.vec_pts[2][1].x = fx + px2;     s_asp_ov.vec_pts[2][1].y = fy + py2;
+                } else {
+                    s_asp_ov.vec_pts[0][0].x = fx;           s_asp_ov.vec_pts[0][0].y = fy + fh;
+                    s_asp_ov.vec_pts[0][1].x = fx + fw;      s_asp_ov.vec_pts[0][1].y = fy;
+                    s_asp_ov.vec_pts[1][0].x = fx;           s_asp_ov.vec_pts[1][0].y = fy;
+                    s_asp_ov.vec_pts[1][1].x = fx + fw - px1; s_asp_ov.vec_pts[1][1].y = fy + py1;
+                    s_asp_ov.vec_pts[2][0].x = fx + fw;      s_asp_ov.vec_pts[2][0].y = fy + fh;
+                    s_asp_ov.vec_pts[2][1].x = fx + fw - px2; s_asp_ov.vec_pts[2][1].y = fy + py2;
+                }
+                apply_overlay_vec(0, 2u, true);
+                apply_overlay_vec(1, 2u, true);
+                apply_overlay_vec(2, 2u, true);
+            }
+            break;
+        }
+
+        case ZVP_ASPECT_GUIDE_DIAMOND: {
+            int16_t cx = (int16_t)(fx + fw / 2);
+            int16_t cy = (int16_t)(fy + fh / 2);
+            s_asp_ov.vec_pts[0][0].x = cx;      s_asp_ov.vec_pts[0][0].y = fy;
+            s_asp_ov.vec_pts[0][1].x = fx + fw; s_asp_ov.vec_pts[0][1].y = cy;
+            s_asp_ov.vec_pts[0][2].x = cx;      s_asp_ov.vec_pts[0][2].y = fy + fh;
+            s_asp_ov.vec_pts[0][3].x = fx;      s_asp_ov.vec_pts[0][3].y = cy;
+            s_asp_ov.vec_pts[0][4].x = cx;      s_asp_ov.vec_pts[0][4].y = fy;
+            apply_overlay_vec(0, 5u, true);
+            break;
+        }
+
+        case ZVP_ASPECT_GUIDE_SPIRAL_TL:
+        case ZVP_ASPECT_GUIDE_SPIRAL_BR: {
+            bool mir = (rt->aspect.guide == ZVP_ASPECT_GUIDE_SPIRAL_BR);
+            uint32_t npts = build_golden_spiral_pts(s_asp_ov.vec_pts[0], ZVP_ASPECT_MAX_VEC_PTS,
+                                                    fx, fy, fw, fh, mir);
+            apply_overlay_vec(0, npts, true);
+            break;
+        }
+
+        case ZVP_ASPECT_GUIDE_SAFE_90: {
+            int16_t mx = (int16_t)(fw / 20);
+            int16_t my = (int16_t)(fh / 20);
+            int16_t sw = (int16_t)(fw - mx * 2);
+            int16_t sh = (int16_t)(fh - my * 2);
+            if (s_asp_ov.aspect_safe_box && sw > 4 && sh > 4) {
+                lv_obj_set_pos(s_asp_ov.aspect_safe_box, (int16_t)(fx + mx), (int16_t)(fy + my));
+                lv_obj_set_size(s_asp_ov.aspect_safe_box, sw, sh);
+                lv_obj_clear_flag(s_asp_ov.aspect_safe_box, LV_OBJ_FLAG_HIDDEN);
+            }
+            int16_t cx = (int16_t)(fx + fw / 2);
+            int16_t cy = (int16_t)(fy + fh / 2);
+            apply_overlay_line(s_asp_ov.aspect_lines[0], (int16_t)(cx - 10), cy, 21, 1, true);
+            apply_overlay_line(s_asp_ov.aspect_lines[1], cx, (int16_t)(cy - 10), 1, 21, true);
+            break;
+        }
+
+        case ZVP_ASPECT_GUIDE_NONE:
+        case ZVP_ASPECT_GUIDE_BORDER:
+        default:
+            break;
+        }
+    }
 
     lv_obj_clear_flag(s_asp_ov.aspect_layer, LV_OBJ_FLAG_HIDDEN);
     lv_obj_move_background(s_asp_ov.aspect_layer);

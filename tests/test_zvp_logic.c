@@ -1239,6 +1239,14 @@ static void test_aspect_ratio_layout_and_state(void)
     assert(zvp_aspect_style_opa(ZVP_ASPECT_STYLE_SOLID_BLACK) == 255u);
     zvp_aspect_cycle_guide(&ctx, -1);
     assert(ctx.guide == ZVP_ASPECT_GUIDE_NONE);
+    for (int g = 0; g < (int)ZVP_ASPECT_GUIDE_COUNT; ++g) {
+        const char *gname = zvp_aspect_guide_name((zvp_aspect_guide_t)g);
+        assert(gname != NULL && gname[0] != '\0');
+    }
+    zvp_aspect_cycle_guide(&ctx, (int)ZVP_ASPECT_GUIDE_SAFE_90);
+    assert(ctx.guide == ZVP_ASPECT_GUIDE_SAFE_90);
+    zvp_aspect_cycle_guide(&ctx, 1);
+    assert(ctx.guide == ZVP_ASPECT_GUIDE_NONE);
     zvp_aspect_cycle_par_mode(&ctx, 3);
     assert(ctx.par_mode == ZVP_ASPECT_PAR_4_3);
 

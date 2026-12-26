@@ -28,9 +28,20 @@ typedef enum {
 
 /* 辅助构图线模式 */
 typedef enum {
-    ZVP_ASPECT_GUIDE_NONE        = 0, /* 无内框线（纯遮幅时常用） */
-    ZVP_ASPECT_GUIDE_BORDER      = 1, /* 高对比白底细边框 */
-    ZVP_ASPECT_GUIDE_THIRDS      = 2, /* 边框 + 三分九宫格细线 */
+    ZVP_ASPECT_GUIDE_NONE        = 0,  /* 无内框线（纯遮幅时常用） */
+    ZVP_ASPECT_GUIDE_BORDER      = 1,  /* 高对比白底细边框 */
+    ZVP_ASPECT_GUIDE_THIRDS      = 2,  /* 边框 + 三分九宫格细线 (3x3) */
+    ZVP_ASPECT_GUIDE_PHI         = 3,  /* 边框 + 黄金分割网格 (Phi 1:0.618:1) */
+    ZVP_ASPECT_GUIDE_GRID_4X4    = 4,  /* 边框 + 4x4 建筑/对称网格 */
+    ZVP_ASPECT_GUIDE_GRID_6X4    = 5,  /* 边框 + 6x4 精细网格 */
+    ZVP_ASPECT_GUIDE_CENTER      = 6,  /* 边框 + 中心十字准星与对称轴 */
+    ZVP_ASPECT_GUIDE_DIAGONAL    = 7,  /* 边框 + 对角线 (X) */
+    ZVP_ASPECT_GUIDE_TRIANGLES_L = 8,  /* 边框 + 黄金三角形 (主对角线 ↘) */
+    ZVP_ASPECT_GUIDE_TRIANGLES_R = 9,  /* 边框 + 黄金三角形 (主对角线 ↙) */
+    ZVP_ASPECT_GUIDE_DIAMOND     = 10, /* 边框 + 菱形中心聚焦构图 */
+    ZVP_ASPECT_GUIDE_SPIRAL_TL   = 11, /* 边框 + 斐波那契黄金螺旋 (左上焦点) */
+    ZVP_ASPECT_GUIDE_SPIRAL_BR   = 12, /* 边框 + 斐波那契黄金螺旋 (右下焦点) */
+    ZVP_ASPECT_GUIDE_SAFE_90     = 13, /* 边框 + 90% 安全区与中心十字 */
     ZVP_ASPECT_GUIDE_COUNT
 } zvp_aspect_guide_t;
 

@@ -146,10 +146,21 @@ uint8_t zvp_aspect_style_opa(zvp_aspect_style_t style)
 const char *zvp_aspect_guide_name(zvp_aspect_guide_t guide)
 {
     switch (guide) {
-    case ZVP_ASPECT_GUIDE_NONE:   return ZVP_TR("无框线", "No Frame", "Ẩn viền", "枠線なし", "ไม่มีเส้น", "Tanpa Bingkai", "無框線");
-    case ZVP_ASPECT_GUIDE_BORDER: return ZVP_TR("构图框线", "Frame", "Viền", "構図枠", "กรอบ", "Bingkai", "構圖框線");
-    case ZVP_ASPECT_GUIDE_THIRDS: return ZVP_TR("框+三分线", "Rule of 3rds", "Lưới 1/3", "枠+三分割", "กฎสามส่วน", "Sepertiga", "框+三分線");
-    default:                      return ZVP_TR("构图框线", "Frame", "Viền", "構図枠", "กรอบ", "Bingkai", "構圖框線");
+    case ZVP_ASPECT_GUIDE_NONE:        return ZVP_TR("无框线", "No Frame", "Ẩn viền", "枠線なし", "ไม่มีเส้น", "Tanpa Garis", "無框線");
+    case ZVP_ASPECT_GUIDE_BORDER:      return ZVP_TR("构图框线", "Frame", "Viền", "構図枠", "กรอบ", "Bingkai", "構圖框線");
+    case ZVP_ASPECT_GUIDE_THIRDS:      return ZVP_TR("三分线", "Rule of 3rds", "Lưới 1/3", "三分割", "กฎสามส่วน", "Sepertiga", "三分線");
+    case ZVP_ASPECT_GUIDE_PHI:         return ZVP_TR("黄金分割", "Golden Phi", "Tỷ lệ vàng", "黄金分割", "สัดส่วนทอง", "Rasio Emas", "黃金分割");
+    case ZVP_ASPECT_GUIDE_GRID_4X4:    return ZVP_TR("4x4网格", "Grid 4x4", "Lưới 4x4", "4x4グリッド", "กริด 4x4", "Grid 4x4", "4x4網格");
+    case ZVP_ASPECT_GUIDE_GRID_6X4:    return ZVP_TR("6x4网格", "Grid 6x4", "Lưới 6x4", "6x4グリッド", "กริด 6x4", "Grid 6x4", "6x4網格");
+    case ZVP_ASPECT_GUIDE_CENTER:      return ZVP_TR("中心对称", "Center +", "Tâm đối xứng", "中央クロス", "จุดกึ่งกลาง", "Tengah +", "中心對稱");
+    case ZVP_ASPECT_GUIDE_DIAGONAL:    return ZVP_TR("对角线", "Diagonal X", "Đường chéo", "対角線", "เส้นทแยง", "Diagonal X", "對角線");
+    case ZVP_ASPECT_GUIDE_TRIANGLES_L: return ZVP_TR("黄金三角↘", "Triangle \\", "Tam giác \\", "黄金三角\\", "สามเหลี่ยม\\", "Segitiga \\", "黃金三角↘");
+    case ZVP_ASPECT_GUIDE_TRIANGLES_R: return ZVP_TR("黄金三角↙", "Triangle /", "Tam giác /", "黄金三角/", "สามเหลี่ยม/", "Segitiga /", "黃金三角↙");
+    case ZVP_ASPECT_GUIDE_DIAMOND:     return ZVP_TR("菱形构图", "Diamond", "Hình thoi", "ダイヤ", "ข้าวหลามตัด", "Berlian", "菱形構圖");
+    case ZVP_ASPECT_GUIDE_SPIRAL_TL:   return ZVP_TR("黄金螺旋↖", "Spiral TL", "Xoắn ốc TL", "黄金螺旋↖", "เกลียวทอง TL", "Spiral TL", "黃金螺旋↖");
+    case ZVP_ASPECT_GUIDE_SPIRAL_BR:   return ZVP_TR("黄金螺旋↘", "Spiral BR", "Xoắn ốc BR", "黄金螺旋↘", "เกลียวทอง BR", "Spiral BR", "黃金螺旋↘");
+    case ZVP_ASPECT_GUIDE_SAFE_90:     return ZVP_TR("90%安全区", "Safe 90%", "An toàn 90%", "安全枠90%", "ขอบเขต 90%", "Aman 90%", "90%安全區");
+    default:                           return ZVP_TR("构图框线", "Frame", "Viền", "構図枠", "กรอบ", "Bingkai", "構圖框線");
     }
 }
 
