@@ -91,7 +91,22 @@ static const zvp_opengate_site_t k_opengate_sites[ZVP_OPENGATE_SITE_COUNT] = {
     { 0x03E8AB8Cu, 2u, ZVP_OPENGATE_GRP_SPS_SAR32, { 0x03u, 0x00u }, { 0x20u, 0x00u } },
     { 0x03E8ABEEu, 2u, ZVP_OPENGATE_GRP_SPS_SAR32, { 0x01u, 0x04u }, { 0xFFu, 0x1Bu } },
     { 0x03E8ABF0u, 2u, ZVP_OPENGATE_GRP_SPS_SAR32, { 0x03u, 0x00u }, { 0x20u, 0x00u } },
+
+    /* 26..29: Row 15 (mode 0x13, 4.9K 4896x2760 ~26ms readout) NTSC/PAL V1/V2 -> 23.976p
+     * NTSC row[15] @ 0x03E789E8: H=840, stock V=1430 (0x0596, 29.97p) -> 1787 (0x06FB, 23.976p)
+     * PAL  row[15] @ 0x03E78C10: H=900, stock V=1600 (0x0640, 25.00p) -> 1668 (0x0684, 23.974p) */
+    { 0x03E789ECu, 4u, ZVP_OPENGATE_GRP_TIMING49K24P,
+      { 0x96u, 0x05u, 0x00u, 0x00u }, { 0xFBu, 0x06u, 0x00u, 0x00u } },
+    { 0x03E789F8u, 4u, ZVP_OPENGATE_GRP_TIMING49K24P,
+      { 0x96u, 0x05u, 0x00u, 0x00u }, { 0xFBu, 0x06u, 0x00u, 0x00u } },
+    { 0x03E78C14u, 4u, ZVP_OPENGATE_GRP_TIMING49K24P,
+      { 0x40u, 0x06u, 0x00u, 0x00u }, { 0x84u, 0x06u, 0x00u, 0x00u } },
+    { 0x03E78C20u, 4u, ZVP_OPENGATE_GRP_TIMING49K24P,
+      { 0x40u, 0x06u, 0x00u, 0x00u }, { 0x84u, 0x06u, 0x00u, 0x00u } },
 };
+
+/* SEL24 4K 位点 [1..3] 在 4K24_49K 模式下的目标指令: mov r0, #0x13 (4.9K ~26ms 读出) */
+static const uint8_t k_sel24_4k_49k[2] = { 0x13u, 0x20u };
 
 /* libmpr.so :: mp4_tkhd_payload_serializer (0x0085D39C) 原厂前 8 字节序言 */
 static const uint8_t k_orig_tkhd_ser[8] = {
@@ -159,11 +174,17 @@ static void og_logf(const zvp_opengate_ctx_t *ctx, const char *fmt, ...)
     }
 }
 
+static bool opengate_site_is_sel24_4k(uint32_t idx)
+{
+    return idx == 1u || idx == 2u || idx == 3u;
+}
+
 static bool opengate_is_valid_mode(zvp_opengate_mode_t mode)
 {
     return mode == ZVP_OPENGATE_MODE_OFF ||
            mode == ZVP_OPENGATE_MODE_OG32_24P ||
-           mode == ZVP_OPENGATE_MODE_OG32_30P;
+           mode == ZVP_OPENGATE_MODE_OG32_30P ||
+           mode == ZVP_OPENGATE_MODE_4K24_49K;
 }
 
 static bool opengate_group_active(zvp_opengate_group_t grp, zvp_opengate_mode_t mode)
@@ -180,15 +201,21 @@ static bool opengate_group_active(zvp_opengate_group_t grp, zvp_opengate_mode_t 
                grp == ZVP_OPENGATE_GRP_SYNCRC32 ||
                grp == ZVP_OPENGATE_GRP_LCD_DESQ ||
                grp == ZVP_OPENGATE_GRP_SPS_SAR32;
+    case ZVP_OPENGATE_MODE_4K24_49K:
+        return grp == ZVP_OPENGATE_GRP_TIMING49K24P;
     case ZVP_OPENGATE_MODE_OFF:
     default:
         return false;
     }
 }
 
-static const uint8_t *opengate_want_bytes(const zvp_opengate_site_t *s,
+static const uint8_t *opengate_want_bytes(uint32_t idx,
+                                          const zvp_opengate_site_t *s,
                                           zvp_opengate_mode_t mode)
 {
+    if (mode == ZVP_OPENGATE_MODE_4K24_49K && opengate_site_is_sel24_4k(idx)) {
+        return k_sel24_4k_49k;
+    }
     return opengate_group_active((zvp_opengate_group_t)s->group, mode) ? s->patched : s->stock;
 }
 
@@ -227,8 +254,12 @@ static int preflight_sites(const zvp_opengate_ctx_t *ctx, int32_t *out_bad_idx)
             }
             return -1;
         }
-        if (memcmp(buf, s->stock, s->len) != 0 &&
-            memcmp(buf, s->patched, s->len) != 0) {
+        bool known = (memcmp(buf, s->stock, s->len) == 0 ||
+                      memcmp(buf, s->patched, s->len) == 0);
+        if (!known && opengate_site_is_sel24_4k(i) && s->len == sizeof(k_sel24_4k_49k)) {
+            known = (memcmp(buf, k_sel24_4k_49k, s->len) == 0);
+        }
+        if (!known) {
             if (out_bad_idx) {
                 *out_bad_idx = (int32_t)i;
             }
@@ -490,7 +521,7 @@ int zvp_opengate_set_mode(zvp_opengate_ctx_t *ctx, zvp_opengate_mode_t mode)
     uint32_t written = 0u;
     for (uint32_t i = 0u; i < ZVP_OPENGATE_SITE_COUNT; i++) {
         const zvp_opengate_site_t *s = &k_opengate_sites[i];
-        const uint8_t *want = opengate_want_bytes(s, mode);
+        const uint8_t *want = opengate_want_bytes(i, s, mode);
         bool changed = false;
         if (write_and_verify_site(ctx, s, want, &changed) != 0) {
             bool rollback_ok = true;
@@ -519,7 +550,7 @@ int zvp_opengate_set_mode(zvp_opengate_ctx_t *ctx, zvp_opengate_mode_t mode)
     ctx->last_written = written;
     ctx->apply_count++;
 
-    if (mode != ZVP_OPENGATE_MODE_OFF &&
+    if ((mode == ZVP_OPENGATE_MODE_OG32_24P || mode == ZVP_OPENGATE_MODE_OG32_30P) &&
         ctx->ops.find_module_base && ctx->ops.read_mem && ctx->ops.write_mem) {
         (void)zvp_opengate_ensure_tkhd_hook(ctx);
     }
@@ -531,6 +562,10 @@ int zvp_opengate_set_mode(zvp_opengate_ctx_t *ctx, zvp_opengate_mode_t mode)
     } else if (mode == ZVP_OPENGATE_MODE_OG32_30P) {
         snprintf(ctx->status_msg, sizeof(ctx->status_msg),
                  ZVP_TR("OpenGate 3:2 25/30p 已启用 (改写 %u 位点)", "OpenGate 3:2 25/30p ON (%u sites)", "Bật OpenGate 3:2 25/30p (%u vị trí)", "OpenGate 3:2 25/30p 有効 (%u箇所)", "เปิด OpenGate 3:2 25/30p (%u จุด)", "OpenGate 3:2 25/30p ON (%u titik)", "OpenGate 3:2 25/30p 已啟用 (改寫 %u 位點)"),
+                 (unsigned)written);
+    } else if (mode == ZVP_OPENGATE_MODE_4K24_49K) {
+        snprintf(ctx->status_msg, sizeof(ctx->status_msg),
+                 ZVP_TR("4.9K -> 4K 24p 已启用 (改写 %u 位点)", "4.9K -> 4K 24p ON (%u sites)", "Bật 4.9K -> 4K 24p (%u vị trí)", "4.9K -> 4K 24p 有効 (%u箇所)", "เปิด 4.9K -> 4K 24p (%u จุด)", "4.9K -> 4K 24p ON (%u titik)", "4.9K -> 4K 24p 已啟用 (改寫 %u 位點)"),
                  (unsigned)written);
     } else {
         snprintf(ctx->status_msg, sizeof(ctx->status_msg),

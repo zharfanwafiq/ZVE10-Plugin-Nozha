@@ -4481,6 +4481,7 @@ static void test_hires_49k_oversample_and_guards(void)
     assert(zvp_hires_required_movie_spec(ZVP_HIRES_MODE_OFF, ZVP_OPENGATE_MODE_OFF) == ZVP_MOVIE_SPEC_STOCK);
     assert(zvp_hires_required_movie_spec(ZVP_HIRES_MODE_49K_150M, ZVP_OPENGATE_MODE_OFF) == ZVP_MOVIE_SPEC_4K_30P);
     assert(zvp_hires_required_movie_spec(ZVP_HIRES_MODE_49K_4K_150M, ZVP_OPENGATE_MODE_OFF) == ZVP_MOVIE_SPEC_4K_30P);
+    assert(zvp_hires_required_movie_spec(ZVP_HIRES_MODE_49K_4K_150M, ZVP_OPENGATE_MODE_4K24_49K) == ZVP_MOVIE_SPEC_STOCK);
     assert(zvp_hires_required_movie_spec(ZVP_HIRES_MODE_HD_10B_422_150M, ZVP_OPENGATE_MODE_BINNING_24P) == ZVP_MOVIE_SPEC_HD_24P);
     assert(zvp_hires_required_movie_spec(ZVP_HIRES_MODE_HD_8B_420_100M, ZVP_OPENGATE_MODE_BINNING_30P) == ZVP_MOVIE_SPEC_HD_30P);
     assert(zvp_hires_required_movie_spec(ZVP_HIRES_MODE_OFF, ZVP_OPENGATE_MODE_BINNING_24P) == ZVP_MOVIE_SPEC_HD_24P);
@@ -4871,7 +4872,7 @@ static void test_opengate_32_modes_and_guards(void)
 {
     uint32_t cnt = 0u;
     const zvp_opengate_site_t *sites = zvp_opengate_get_sites(&cnt);
-    assert(sites != NULL && cnt == ZVP_OPENGATE_SITE_COUNT && cnt == 26u);
+    assert(sites != NULL && cnt == ZVP_OPENGATE_SITE_COUNT && cnt == 30u);
     for (uint32_t i = 0u; i < cnt; i++) {
         assert(sites[i].pa >= ZVP_OPENGATE_AVCAM_PA_BASE);
         assert(sites[i].len == 2u || sites[i].len == 4u);
@@ -4882,7 +4883,8 @@ static void test_opengate_32_modes_and_guards(void)
                sites[i].group == ZVP_OPENGATE_GRP_TIMING24P ||
                sites[i].group == ZVP_OPENGATE_GRP_SYNCRC32 ||
                sites[i].group == ZVP_OPENGATE_GRP_LCD_DESQ ||
-               sites[i].group == ZVP_OPENGATE_GRP_SPS_SAR32);
+               sites[i].group == ZVP_OPENGATE_GRP_SPS_SAR32 ||
+               sites[i].group == ZVP_OPENGATE_GRP_TIMING49K24P);
     }
 
     mock_og_reset();
@@ -4902,7 +4904,8 @@ static void test_opengate_32_modes_and_guards(void)
     assert(zvp_opengate_sanitize_mode(3u) == ZVP_OPENGATE_MODE_OFF);
     assert(zvp_opengate_sanitize_mode(4u) == ZVP_OPENGATE_MODE_OG32_24P);
     assert(zvp_opengate_sanitize_mode(5u) == ZVP_OPENGATE_MODE_OG32_30P);
-    assert(zvp_opengate_sanitize_mode(6u) == ZVP_OPENGATE_MODE_OFF);
+    assert(zvp_opengate_sanitize_mode(6u) == ZVP_OPENGATE_MODE_4K24_49K);
+    assert(zvp_opengate_sanitize_mode(7u) == ZVP_OPENGATE_MODE_OFF);
     assert(zvp_opengate_sanitize_mode(255u) == ZVP_OPENGATE_MODE_OFF);
 
     /* 已废弃的 1/2/3 与非法枚举值必须在写入前直接拒绝 */
@@ -4934,7 +4937,8 @@ static void test_opengate_32_modes_and_guards(void)
     assert(ctx.mode == ZVP_OPENGATE_MODE_OG32_24P);
     assert(ctx.last_written == 26u);
     for (uint32_t i = 0u; i < cnt; i++) {
-        assert(memcmp(g_mock_og.site_buf[i], sites[i].patched, sites[i].len) == 0);
+        const uint8_t *exp = (sites[i].group == ZVP_OPENGATE_GRP_TIMING49K24P) ? sites[i].stock : sites[i].patched;
+        assert(memcmp(g_mock_og.site_buf[i], exp, sites[i].len) == 0);
     }
 
     /* 5. 从 OpenGate 3:2 24p 切至 25/30p：仅恢复 Timing24p(4)，其余保持 */
@@ -4957,7 +4961,8 @@ static void test_opengate_32_modes_and_guards(void)
     assert(ctx.last_err_site == 14);
     assert(ctx.mode == ZVP_OPENGATE_MODE_OG32_30P);
     for (uint32_t i = 0u; i < cnt; i++) {
-        const uint8_t *exp = (sites[i].group == ZVP_OPENGATE_GRP_TIMING24P) ? sites[i].stock : sites[i].patched;
+        const uint8_t *exp = (sites[i].group == ZVP_OPENGATE_GRP_TIMING24P ||
+                              sites[i].group == ZVP_OPENGATE_GRP_TIMING49K24P) ? sites[i].stock : sites[i].patched;
         assert(memcmp(g_mock_og.site_buf[i], exp, sites[i].len) == 0);
     }
 
@@ -4979,6 +4984,34 @@ static void test_opengate_32_modes_and_guards(void)
     g_mock_og.fail_write_site = -1;
     assert(zvp_opengate_shutdown(&ctx) == 0);
     assert(ctx.last_written == 26u);
+
+    /* 7b. 4K 24p (4.9K readout): SEL24 4K [1..3] -> 0x13 + Row 15 V1/V2 -> 1787/1668 = 7 sites */
+    assert(zvp_opengate_set_mode(&ctx, ZVP_OPENGATE_MODE_4K24_49K) == 0);
+    assert(zvp_opengate_is_enabled(&ctx));
+    assert(ctx.mode == ZVP_OPENGATE_MODE_4K24_49K);
+    assert(ctx.last_written == 7u);
+    assert(!zvp_opengate_should_rewrite_tkhd_dar(ZVP_OPENGATE_MODE_4K24_49K, 0u,
+                                                 ZVP_OPENGATE_FP16_1920, ZVP_OPENGATE_FP16_1080, false));
+    static const uint8_t k_exp_49k[2] = { 0x13u, 0x20u };
+    for (uint32_t i = 0u; i < cnt; i++) {
+        if (i >= 1u && i <= 3u) {
+            assert(memcmp(g_mock_og.site_buf[i], k_exp_49k, 2u) == 0);
+        } else if (sites[i].group == ZVP_OPENGATE_GRP_TIMING49K24P) {
+            assert(memcmp(g_mock_og.site_buf[i], sites[i].patched, sites[i].len) == 0);
+        } else {
+            assert(memcmp(g_mock_og.site_buf[i], sites[i].stock, sites[i].len) == 0);
+        }
+    }
+    /* Direct switch 4K24_49K -> OG32_24P -> 4K24_49K -> OFF without manual OFF */
+    assert(zvp_opengate_set_mode(&ctx, ZVP_OPENGATE_MODE_OG32_24P) == 0);
+    assert(ctx.last_written == 30u);
+    assert(zvp_opengate_set_mode(&ctx, ZVP_OPENGATE_MODE_4K24_49K) == 0);
+    assert(ctx.last_written == 30u);
+    assert(zvp_opengate_shutdown(&ctx) == 0);
+    assert(ctx.last_written == 7u);
+    for (uint32_t i = 0u; i < cnt; i++) {
+        assert(memcmp(g_mock_og.site_buf[i], sites[i].stock, sites[i].len) == 0);
+    }
 
     /* 8. libmpr.so tkhd 3:2 DAR (1920x1080 -> 1920x1280) 钩子与纯逻辑判定测试 */
     assert(!zvp_opengate_should_rewrite_tkhd_dar(ZVP_OPENGATE_MODE_OFF, 0u,
