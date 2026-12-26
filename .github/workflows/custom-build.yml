@@ -205,6 +205,8 @@ jobs:
           EOF
           )"
             FEAT_ARGS="$(echo "$FEAT_ARGS" | tr '\n' ' ')"
+          elif [ "$PROFILE" = "FULL" ]; then
+            FEAT_ARGS="-DZVP_FEAT_CRAW=ON"
           fi
 
           COMMON_ARGS="-DZVP_PROFILE=${PROFILE} ${FEAT_ARGS}"
