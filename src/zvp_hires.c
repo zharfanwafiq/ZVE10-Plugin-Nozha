@@ -618,7 +618,9 @@ int zvp_hires_set_mode(zvp_hires_ctx_t *ctx, zvp_hires_mode_t mode)
     }
 
     uint32_t written = 0u;
-    for (uint32_t i = 0u; i < ZVP_HIRES_SITE_COUNT; i++) {
+    bool reverse_order = (mode == ZVP_HIRES_MODE_OFF);
+    for (uint32_t step = 0u; step < ZVP_HIRES_SITE_COUNT; step++) {
+        uint32_t i = reverse_order ? (ZVP_HIRES_SITE_COUNT - 1u - step) : step;
         if (!site_checked[i]) {
             continue;
         }
@@ -628,7 +630,8 @@ int zvp_hires_set_mode(zvp_hires_ctx_t *ctx, zvp_hires_mode_t mode)
         int wrc = write_and_verify_site(ctx, s, want, &changed);
         if (wrc != 0) {
             bool rb_ok = true;
-            for (int32_t j = (int32_t)i; j >= 0; j--) {
+            for (int32_t rstep = (int32_t)step; rstep >= 0; rstep--) {
+                uint32_t j = reverse_order ? (ZVP_HIRES_SITE_COUNT - 1u - (uint32_t)rstep) : (uint32_t)rstep;
                 if (!site_checked[j]) {
                     continue;
                 }

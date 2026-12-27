@@ -305,10 +305,10 @@ static void trigger_hires_disable_all(zvp_runtime_t *rt, const char *src)
 {
     if (!rt) return;
     s_img.status_override[0] = '\0';
-    zvp_hires_set_mode(&rt->hires, ZVP_HIRES_MODE_OFF);
     if (zvp_opengate_is_enabled(&rt->opengate)) {
-        zvp_opengate_set_mode(&rt->opengate, ZVP_OPENGATE_MODE_OFF);
+        (void)zvp_opengate_set_mode(&rt->opengate, ZVP_OPENGATE_MODE_OFF);
     }
+    (void)zvp_hires_set_mode(&rt->hires, ZVP_HIRES_MODE_OFF);
     ui_sync_camera_movie_spec(rt);
     rt->hires_trial_armed = false;
     rt->hires_trial_armed_ms = 0u;
@@ -321,12 +321,22 @@ static void trigger_hires_disable_all(zvp_runtime_t *rt, const char *src)
 static void trigger_hires_select_mode(zvp_runtime_t *rt, zvp_hires_mode_t mode, const char *src)
 {
     if (!rt || (uint32_t)mode >= ZVP_HIRES_MODE_COUNT) return;
+    zvp_movie_spec_t want = zvp_hires_required_movie_spec((uint8_t)mode, (uint8_t)ZVP_OPENGATE_MODE_OFF);
+    /* Safe cross-pipeline order: restore OpenGate & incompatible hires BEFORE syncing movie spec */
     if (zvp_opengate_is_enabled(&rt->opengate)) {
         (void)zvp_opengate_set_mode(&rt->opengate, ZVP_OPENGATE_MODE_OFF);
     }
+    if (rt->hires.mode != ZVP_HIRES_MODE_OFF &&
+        zvp_hires_is_hd_mode(rt->hires.mode) != zvp_hires_is_hd_mode(mode)) {
+        (void)zvp_hires_set_mode(&rt->hires, ZVP_HIRES_MODE_OFF);
+    }
+    rt->movie_sync_rc = zvp_bridge_sync_movie_rec_preset(want);
+    if (rt->movie_sync_rc == -EBUSY) {
+        zvp_ui_refresh(&rt->ui);
+        return;
+    }
     int rc = zvp_hires_set_mode(&rt->hires, mode);
     if (rc == 0) {
-        ui_sync_camera_movie_spec(rt);
         if (mode != ZVP_HIRES_MODE_OFF) {
             zvp_runtime_arm_hires_trial(zvp_monotonic_ms());
         } else {
@@ -343,6 +353,18 @@ static void trigger_hires_select_mode(zvp_runtime_t *rt, zvp_hires_mode_t mode, 
 static void trigger_4k24_49k_apply(zvp_runtime_t *rt, const char *src)
 {
     if (!rt) return;
+    /* Cleanly exit OpenGate 3:2 / HD pipeline before restoring stock 4K 24p spec */
+    if (hires_binning_active(rt)) {
+        (void)zvp_opengate_set_mode(&rt->opengate, ZVP_OPENGATE_MODE_OFF);
+    }
+    if (rt->hires.mode != ZVP_HIRES_MODE_OFF && rt->hires.mode != ZVP_HIRES_MODE_49K_4K_150M) {
+        (void)zvp_hires_set_mode(&rt->hires, ZVP_HIRES_MODE_OFF);
+    }
+    rt->movie_sync_rc = zvp_bridge_sync_movie_rec_preset(ZVP_MOVIE_SPEC_STOCK);
+    if (rt->movie_sync_rc == -EBUSY) {
+        zvp_ui_refresh(&rt->ui);
+        return;
+    }
     zvp_hires_mode_t prev_hr = rt->hires.mode;
     int hrc = zvp_hires_set_mode(&rt->hires, ZVP_HIRES_MODE_49K_4K_150M);
     if (hrc != 0) {
@@ -354,7 +376,6 @@ static void trigger_4k24_49k_apply(zvp_runtime_t *rt, const char *src)
         zvp_ui_refresh(&rt->ui);
         return;
     }
-    ui_sync_camera_movie_spec(rt);
     zvp_runtime_arm_hires_trial(zvp_monotonic_ms());
     zvp_logf("[hires] 4k24_49k(%s) -> og=%u hires=%u m_sync=%d", src ? src : "?",
              (unsigned)rt->opengate.mode, (unsigned)rt->hires.mode, (int)rt->movie_sync_rc);
@@ -365,10 +386,23 @@ static void trigger_binning_combo_apply(zvp_runtime_t *rt, uint8_t fps,
                                         zvp_hires_mode_t target_hd, const char *src)
 {
     if (!rt || (uint32_t)target_hd >= ZVP_HIRES_MODE_COUNT) return;
-    zvp_hires_mode_t prev_hr = rt->hires.mode;
     zvp_opengate_mode_t og_target = (fps == 0u)
                                         ? ZVP_OPENGATE_MODE_OG32_24P
                                         : ZVP_OPENGATE_MODE_OG32_30P;
+    zvp_movie_spec_t want_spec = zvp_hires_required_movie_spec((uint8_t)target_hd, (uint8_t)og_target);
+    /* Safe cross-pipeline order: exit 4K hires/4K24_49K and switch Sony preset to HD BEFORE patching Mode 10 */
+    if (hires_4k24_49k_active(rt)) {
+        (void)zvp_opengate_set_mode(&rt->opengate, ZVP_OPENGATE_MODE_OFF);
+    }
+    if (rt->hires.mode != ZVP_HIRES_MODE_OFF && !zvp_hires_is_hd_mode(rt->hires.mode)) {
+        (void)zvp_hires_set_mode(&rt->hires, ZVP_HIRES_MODE_OFF);
+    }
+    rt->movie_sync_rc = zvp_bridge_sync_movie_rec_preset(want_spec);
+    if (rt->movie_sync_rc == -EBUSY) {
+        zvp_ui_refresh(&rt->ui);
+        return;
+    }
+    zvp_hires_mode_t prev_hr = rt->hires.mode;
     int hrc = zvp_hires_set_mode(&rt->hires, target_hd);
     if (hrc != 0) {
         zvp_ui_refresh(&rt->ui);
@@ -379,11 +413,10 @@ static void trigger_binning_combo_apply(zvp_runtime_t *rt, uint8_t fps,
         zvp_ui_refresh(&rt->ui);
         return;
     }
-    ui_sync_camera_movie_spec(rt);
     zvp_runtime_arm_hires_trial(zvp_monotonic_ms());
-    zvp_logf("[opengate] select(%s) -> og=%u hires=%u tkhd_hook=%d", src ? src : "?",
+    zvp_logf("[opengate] select(%s) -> og=%u hires=%u tkhd_hook=%d m_sync=%d", src ? src : "?",
              (unsigned)rt->opengate.mode, (unsigned)rt->hires.mode,
-             rt->opengate.tkhd_hook_installed ? 1 : 0);
+             rt->opengate.tkhd_hook_installed ? 1 : 0, (int)rt->movie_sync_rc);
     zvp_ui_refresh(&rt->ui);
 }
 
@@ -395,6 +428,7 @@ static void hires_pick_mode_cat(zvp_runtime_t *rt, uint8_t cat_idx, const char *
         trigger_hires_disable_all(rt, src);
         return;
     }
+    uint8_t prev_res = s_img.pick_res;
     uint8_t target_res = (cat_idx == 1u) ? 0u : (cat_idx == 2u) ? 1u : 2u;
     s_img.pick_res = target_res;
     if (target_res == 0u) {
@@ -405,7 +439,15 @@ static void hires_pick_mode_cat(zvp_runtime_t *rt, uint8_t cat_idx, const char *
         s_img.pick_fmt = 1u;
         s_img.pick_rate = 2u;
     } else {
-        if (s_img.pick_depth == 0u && s_img.pick_fmt == 1u) s_img.pick_fmt = 0u;
+        /* Default OpenGate 3:2 to 8bit 4:2:0 100M when entering from another category
+         * to avoid SSYC HD .bss/IMOLA UYVY purple flash and hard-reset instability */
+        if (prev_res != 2u || !hires_binning_active(rt)) {
+            s_img.pick_depth = 1u;
+            s_img.pick_fmt = 1u;
+            s_img.pick_rate = 1u;
+        } else if (s_img.pick_depth == 0u && s_img.pick_fmt == 1u) {
+            s_img.pick_fmt = 0u;
+        }
     }
     zvp_hires_mode_t m = hires_resolve_mode(s_img.pick_res, s_img.pick_depth,
                                             s_img.pick_fmt, s_img.pick_rate);
