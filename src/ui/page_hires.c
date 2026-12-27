@@ -386,22 +386,22 @@ static void trigger_binning_combo_apply(zvp_runtime_t *rt, uint8_t fps,
                                         zvp_hires_mode_t target_hd, const char *src)
 {
     if (!rt || (uint32_t)target_hd >= ZVP_HIRES_MODE_COUNT) return;
+    zvp_opengate_mode_t prev_og = rt->opengate.mode;
     zvp_opengate_mode_t og_target = (fps == 0u)
                                         ? ZVP_OPENGATE_MODE_OG32_24P
                                         : ZVP_OPENGATE_MODE_OG32_30P;
     zvp_movie_spec_t want_spec = zvp_hires_required_movie_spec((uint8_t)target_hd, (uint8_t)og_target);
-    /* Safe cross-pipeline order: exit 4K hires/4K24_49K and switch Sony preset to HD BEFORE patching Mode 10 */
+    zvp_movie_spec_t alt_spec = (want_spec == ZVP_MOVIE_SPEC_HD_24P)
+                                    ? ZVP_MOVIE_SPEC_HD_30P
+                                    : ZVP_MOVIE_SPEC_HD_24P;
+    /* 1. Safely exit 4K hires / 4K24_49K before touching Mode 10 */
     if (hires_4k24_49k_active(rt)) {
         (void)zvp_opengate_set_mode(&rt->opengate, ZVP_OPENGATE_MODE_OFF);
     }
     if (rt->hires.mode != ZVP_HIRES_MODE_OFF && !zvp_hires_is_hd_mode(rt->hires.mode)) {
         (void)zvp_hires_set_mode(&rt->hires, ZVP_HIRES_MODE_OFF);
     }
-    rt->movie_sync_rc = zvp_bridge_sync_movie_rec_preset(want_spec);
-    if (rt->movie_sync_rc == -EBUSY) {
-        zvp_ui_refresh(&rt->ui);
-        return;
-    }
+    /* 2. Apply HD hires + OpenGate patches BEFORE triggering Sony HD pipeline reload */
     zvp_hires_mode_t prev_hr = rt->hires.mode;
     int hrc = zvp_hires_set_mode(&rt->hires, target_hd);
     if (hrc != 0) {
@@ -409,6 +409,25 @@ static void trigger_binning_combo_apply(zvp_runtime_t *rt, uint8_t fps,
         return;
     }
     if (zvp_opengate_set_mode(&rt->opengate, og_target) != 0) {
+        (void)zvp_hires_set_mode(&rt->hires, prev_hr);
+        zvp_ui_refresh(&rt->ui);
+        return;
+    }
+    /* 3. Force Sony HD sensor/Vdf reload (kick alt HD fps if entering OpenGate fresh)
+     * so SyncRCCalc 3:2 & LCD desqueeze take effect immediately without toggling SteadyShot */
+    if (prev_og != og_target) {
+        int krc = zvp_bridge_sync_movie_rec_preset(alt_spec);
+        if (krc == -EBUSY) {
+            rt->movie_sync_rc = krc;
+            (void)zvp_opengate_set_mode(&rt->opengate, prev_og);
+            (void)zvp_hires_set_mode(&rt->hires, prev_hr);
+            zvp_ui_refresh(&rt->ui);
+            return;
+        }
+    }
+    rt->movie_sync_rc = zvp_bridge_sync_movie_rec_preset(want_spec);
+    if (rt->movie_sync_rc == -EBUSY) {
+        (void)zvp_opengate_set_mode(&rt->opengate, prev_og);
         (void)zvp_hires_set_mode(&rt->hires, prev_hr);
         zvp_ui_refresh(&rt->ui);
         return;
